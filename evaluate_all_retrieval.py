@@ -3,42 +3,44 @@ import json
 import re
 import pandas as pd
 
-from pathlib import Path
 from collections import Counter
 from urllib.parse import (
     urlsplit, urlunsplit, parse_qsl, urlencode, unquote
 )
 
+from src.config import PROCESSED_DIR, PROJECT_ROOT
+
 # ==================================================
 # CONFIGURATION
 # ==================================================
 
-BASE = Path(
-    r"C:\Users\mohan\Desktop\mtech\2nd yr\M3"
-    r"\AverImatec\Evidence_Quality_Fact_Verification"
-)
+BASE = PROJECT_ROOT
 
-GOLD_FILE = BASE / "data/processed/gold_evidence_urls.csv"
+GOLD_FILE = PROCESSED_DIR / "gold_evidence_urls.csv"
 
 CUTOFFS = [1, 5, 10]
 
 METHODS = {
     "BM25": {
-        "file": BASE / "data/processed/bm25_retrieval/"
-                 "run_20261106_221514/bm25_topk.jsonl",
+        "file": PROCESSED_DIR
+        / "bm25_retrieval"
+        / "run_20261106_221514"
+        / "bm25_topk.jsonl",
         "format": "jsonl",
         "url_column": "url",
     },
 
     "Dense": {
-        "file": BASE / "data/processed/dense_retrieval/"
-                 "run_dense_training/dense_top10_results.csv",
+        "file": PROCESSED_DIR
+        / "dense_retrieval"
+        / "run_dense_training"
+        / "dense_top10_results.csv",
         "format": "csv",
         "url_column": "url",
     }
 }
 
-OUTPUT_BASE = BASE / "data/processed/retrieval_evaluation_alias_aware"
+OUTPUT_BASE = PROCESSED_DIR / "retrieval_evaluation_alias_aware"
 
 PLACEHOLDERS = {
     "", "none", "null", "metadata",

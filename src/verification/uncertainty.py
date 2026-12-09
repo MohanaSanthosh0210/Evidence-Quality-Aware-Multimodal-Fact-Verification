@@ -36,6 +36,48 @@ def fit_temperature(oof_logits: np.ndarray, y_true: np.ndarray) -> float:
     return float(torch.exp(log_temp).clamp(0.2, 5.0).item())
 
 
+def compute_brier_score(y_true: np.ndarray, probs: np.ndarray, num_classes: int = 4) -> float:
+    """Compute multi-class Brier score (Eq. 7.1 of Phase I Report)."""
+    if len(y_true) == 0:
+        return 0.0
+    one_hot = np.eye(num_classes, dtype=np.float64)[y_true]
+    diff = probs.astype(np.float64) - one_hot
+    return round(float(np.mean(np.sum(diff * diff, axis=1))), 6)
+
+
+def compute_ece(y_true: np.ndarray, probs: np.ndarray, n_bins: int = 10) -> dict:
+    """Compute Expected Calibration Error (ECE) over uniform confidence bins."""
+    if len(y_true) == 0:
+        return {"ece": 0.0, "n_bins": n_bins, "bins": []}
+    confidences = np.max(probs, axis=-1)
+    preds = np.argmax(probs, axis=-1)
+    accuracies = (preds == y_true).astype(np.float64)
+
+    bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    bin_details: list[dict] = []
+    n_total = len(y_true)
+    for b_idx in range(n_bins):
+        lo, hi = float(bin_edges[b_idx]), float(bin_edges[b_idx + 1])
+        if b_idx == n_bins - 1:
+            mask = (confidences >= lo) & (confidences <= hi)
+        else:
+            mask = (confidences >= lo) & (confidences < hi)
+        cnt = int(np.sum(mask))
+        if cnt == 0:
+            continue
+        avg_conf = float(np.mean(confidences[mask]))
+        avg_acc = float(np.mean(accuracies[mask]))
+        ece += (cnt / n_total) * abs(avg_acc - avg_conf)
+        bin_details.append({
+            "bin": f"[{lo:.1f}, {hi:.1f}]",
+            "count": cnt,
+            "avg_confidence": round(avg_conf, 4),
+            "avg_accuracy": round(avg_acc, 4),
+        })
+    return {"ece": round(float(ece), 6), "n_bins": n_bins, "bins": bin_details}
+
+
 def estimate_confidence(
     probs: np.ndarray,
     mean_quality_weights: np.ndarray,

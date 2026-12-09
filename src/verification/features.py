@@ -26,7 +26,7 @@ FEATURE_GROUPS = {
     ],
     "visual_cross_modal": [
         "claim_img_text_sim_max", "claim_img_text_sim_mean",
-        "top1_visual_combined", "top1_clip_img_img", "top1_clip_txt_img", "top1_dhash_sim",
+        "top1_visual_combined", "top1_image_image_similarity", "top1_text_image_similarity", "top1_dhash_sim",
         "mean_q_cmc", "max_q_cmc",
     ],
     "quality_assessment": [
@@ -64,7 +64,7 @@ def build_split_features(split: str) -> dict:
     pipe_dir = ensure_pipeline_dir()
     bundle_path = pipe_dir / "quality" / f"stage3_5_quality_bundle_{split}.jsonl"
     avail_csv = pipe_dir / f"stage1_availability_{split}.csv"
-    vis_csv = pipe_dir / "visual_retrieval" / f"visual_{split}_claim_summary.csv"
+    vis_csv = pipe_dir / "visual_retrieval" / f"visual_{split}_siglip_base_patch16_384_claim_summary.csv"
 
     if not bundle_path.exists():
         raise FileNotFoundError(f"Missing Phase 3 quality bundle: {bundle_path}")
@@ -165,8 +165,8 @@ def build_split_features(split: str) -> dict:
                 "claim_img_text_sim_max": float(vis.get("claim_img_text_sim_max", 0.0)),
                 "claim_img_text_sim_mean": float(vis.get("claim_img_text_sim_mean", 0.0)),
                 "top1_visual_combined": float(vis.get("top1_visual_combined", 0.0)),
-                "top1_clip_img_img": float(vis.get("top1_clip_img_img", 0.0)),
-                "top1_clip_txt_img": float(vis.get("top1_clip_txt_img", 0.0)),
+                "top1_image_image_similarity": float(vis.get("top1_image_image_similarity", 0.0)),
+                "top1_text_image_similarity": float(vis.get("top1_text_image_similarity", 0.0)),
                 "top1_dhash_sim": float(vis.get("top1_dhash_sim", 0.0)),
                 "mean_q_cmc": sum(q_cmcs) / len(q_cmcs),
                 "max_q_cmc": max(q_cmcs),

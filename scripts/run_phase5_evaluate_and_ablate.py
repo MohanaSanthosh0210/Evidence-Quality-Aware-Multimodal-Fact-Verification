@@ -60,8 +60,29 @@ def main() -> None:
     for row in ablation_report["ablations"]:
         print(
             f"{row['ablation']:32s} | Macro-F1={row['val_macro_f1']:.4f} | "
-            f"Acc={row['val_accuracy']:.4f} | Sel-F1={row['val_selective_macro_f1']} | AURC={row['val_aurc']:.4f}"
+            f"Acc={row['val_accuracy']:.4f} | ECE={row['val_ece']:.4f} | "
+            f"Sel-F1={row['val_selective_macro_f1']} | AURC={row['val_aurc']:.4f}"
         )
+
+    print("\n=== CONTROLLED ROBUSTNESS / DEGRADATION SUITE (VAL) ===")
+    for row in ablation_report.get("robustness_degradation", []):
+        print(
+            f"{row['scenario']:30s} | Acc={row['full_accuracy']:.4f} | "
+            f"Conf={row['mean_confidence']:.4f} | Abstain={row['abstention_rate']:.4f} | "
+            f"Sel-Acc={row['selective_accuracy']}"
+        )
+
+    bp_comp_json = eval_dir / "base_paper_comparison.json"
+    if bp_comp_json.is_file():
+        with bp_comp_json.open("r", encoding="utf-8") as f:
+            bp_data = json.load(f)
+        print("\n=== BASE PAPER BENCHMARK COMPARISON (AVerImaTeC VAL / DEV) ===")
+        for row in bp_data.get("comparison", []):
+            print(
+                f"{row['system']:52s} | Q={row['question_score']:.4f} | "
+                f"Ev={row['evidence_score']:.4f} | CondAcc={row['cond_verdict_accuracy']:.4f} | "
+                f"Just={row['justification_score']:.4f}"
+            )
 
 
 if __name__ == "__main__":

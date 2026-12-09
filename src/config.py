@@ -6,8 +6,23 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
+
+import os
+
+PROJECT_ROOT = Path(
+    os.environ.get(
+        "AVERIMATEC_PROJECT_ROOT",
+        Path(__file__).resolve().parent.parent
+    )
+).expanduser().resolve()
+
+DATA_DIR = Path(
+    os.environ.get(
+        "AVERIMATEC_DATA_DIR",
+        PROJECT_ROOT / "data"
+    )
+).expanduser().resolve()
+
 RAW_DIR = DATA_DIR / "raw" / "AVerImaTeC_Shared_Task"
 KS_DIR = RAW_DIR / "Knowledge_Store"
 PROCESSED_DIR = DATA_DIR / "processed"

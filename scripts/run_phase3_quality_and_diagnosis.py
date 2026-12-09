@@ -23,11 +23,32 @@ def main() -> None:
 
     pipe_dir = ensure_pipeline_dir()
     results = {}
+    phase2_summary_path = pipe_dir / "phase2_summary.json"
+    phase2_summary = {}
+    if phase2_summary_path.is_file():
+        with phase2_summary_path.open("r", encoding="utf-8") as file:
+            phase2_summary = json.load(file)
+
     for split in args.splits:
         hybrid_jsonl = pipe_dir / "retrieval" / f"hybrid_{split}_top10.jsonl"
         if not hybrid_jsonl.exists():
             raise FileNotFoundError(f"Missing Phase 2 hybrid retrieval output: {hybrid_jsonl}")
-        results[split] = run_quality_and_diagnosis_pipeline(split=split, hybrid_jsonl=hybrid_jsonl, force=args.force)
+        siglip_summary = (
+            phase2_summary.get(split, {}).get("siglip_image_related")
+        )
+        siglip_image_related_csv = None
+        if siglip_summary is not None:
+            if not siglip_summary.get("completed"):
+                raise ValueError(f"SigLIP image-related retrieval is incomplete for {split}.")
+            siglip_image_related_csv = Path(siglip_summary["output_csv"])
+            if not siglip_image_related_csv.is_file():
+                raise FileNotFoundError(siglip_image_related_csv)
+        results[split] = run_quality_and_diagnosis_pipeline(
+            split=split,
+            hybrid_jsonl=hybrid_jsonl,
+            force=args.force,
+            siglip_image_related_csv=siglip_image_related_csv,
+        )
 
     out_path = pipe_dir / "phase3_summary.json"
     with out_path.open("w", encoding="utf-8") as f:

@@ -60,12 +60,21 @@ def run_bm25_retrieval(
     out_jsonl = out_dir / f"bm25_{split}_{tag}_top{top_k}.jsonl"
     summary_path = out_dir / f"bm25_{split}_{tag}_summary.json"
 
-    if out_jsonl.exists() and summary_path.exists() and not force:
+    if out_jsonl.exists() and out_jsonl.stat().st_size > 0 and summary_path.exists() and not force:
         with summary_path.open("r", encoding="utf-8") as f:
             existing = json.load(f)
         if existing.get("completed"):
             print(f"[BM25:{split}:{tag}] Using cached output: {out_jsonl}")
             return existing
+
+    # Optional question decomposition enrichment
+    q_map: dict[int, list[str]] = {}
+    q_path = ensure_pipeline_dir() / f"questions_{split}.jsonl"
+    if q_path.is_file():
+        with q_path.open("r", encoding="utf-8") as fq:
+            for line in fq:
+                q_rec = json.loads(line)
+                q_map[int(q_rec["claim_id"])] = [q["question"] for q in q_rec.get("questions", [])]
 
     with cfg["json_path"].open("r", encoding="utf-8") as f:
         claims = json.load(f)
@@ -78,11 +87,14 @@ def run_bm25_retrieval(
     claims_with_results = 0
     total_rows = 0
     docs_scored = 0
+    tmp_jsonl = out_jsonl.with_suffix(".jsonl.tmp")
 
-    with out_jsonl.open("w", encoding="utf-8") as f_out:
+    with tmp_jsonl.open("w", encoding="utf-8") as f_out:
         for claim_id, item in enumerate(claims):
             claim_text = item.get("claim_text", "")
             query_str = _build_query_text(item) if include_metadata_in_query else claim_text
+            if include_metadata_in_query and claim_id in q_map:
+                query_str = query_str + " " + " ".join(q_map[claim_id])
             query_terms = list(dict.fromkeys(tokenize(query_str)))
 
             rows = cur.execute(
@@ -157,7 +169,11 @@ def run_bm25_retrieval(
                 f_out.write(json.dumps(out_rec, ensure_ascii=False) + "\n")
                 total_rows += 1
 
+            if (claim_id + 1) % 50 == 0 or (claim_id + 1) == len(claims):
+                print(f"[BM25:{split}:{tag}] Processed {claim_id + 1}/{len(claims)} claims")
+
     conn.close()
+    tmp_jsonl.replace(out_jsonl)
 
     summary = {
         "completed": True,

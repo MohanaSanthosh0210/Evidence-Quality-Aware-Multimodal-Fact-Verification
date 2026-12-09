@@ -6,27 +6,23 @@ import csv
 import json
 import sqlite3
 from collections import Counter, defaultdict
-from pathlib import Path
 
 import pandas as pd
 
 import evaluate_all_retrieval as evaluation
-from src.config import SPLIT_CONFIG
+from src.config import PIPELINE_DIR, PROCESSED_DIR, SPLIT_CONFIG
 
 
 INDEX_DB_FILE = (
-    evaluation.BASE
-    / "data"
-    / "processed"
+    PROCESSED_DIR
     / "unified_evidence_index"
     / "run_20261106_211611"
     / "unified_training_evidence.sqlite3"
 )
 OUTPUT_DIR = evaluation.OUTPUT_BASE / "coverage_audit"
 TOP_K = 10
-VISUAL_RETRIEVAL_DIR = (
-    evaluation.BASE / "data" / "processed" / "pipeline" / "visual_retrieval"
-)
+VISUAL_RETRIEVAL_DIR = PIPELINE_DIR / "visual_retrieval"
+VISUAL_MODEL_TAG = "siglip_base_patch16_384"
 
 
 def _load_gold_records(stats: Counter) -> list[dict]:
@@ -165,11 +161,11 @@ def _audit_visual_retrieval(split: str) -> dict:
     with config["json_path"].open("r", encoding="utf-8") as file:
         claims = json.load(file)
 
-    summary_path = VISUAL_RETRIEVAL_DIR / f"visual_{split}_summary.json"
+    summary_path = VISUAL_RETRIEVAL_DIR / f"visual_{split}_{VISUAL_MODEL_TAG}_summary.json"
     claim_summary_path = (
-        VISUAL_RETRIEVAL_DIR / f"visual_{split}_claim_summary.csv"
+        VISUAL_RETRIEVAL_DIR / f"visual_{split}_{VISUAL_MODEL_TAG}_claim_summary.csv"
     )
-    results_path = VISUAL_RETRIEVAL_DIR / f"visual_{split}_top{TOP_K}.csv"
+    results_path = VISUAL_RETRIEVAL_DIR / f"visual_{split}_{VISUAL_MODEL_TAG}_top{TOP_K}.csv"
     for path in (summary_path, claim_summary_path):
         if not path.is_file():
             raise FileNotFoundError(path)

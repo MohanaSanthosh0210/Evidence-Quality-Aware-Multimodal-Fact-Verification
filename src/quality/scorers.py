@@ -3,7 +3,7 @@
 1. Relevance (Q_rel): Cross-encoder + Dense + BM25 calibrated relevance
 2. Factual Sufficiency (Q_suf): Non-boilerplate info density, entity/number coverage
 3. Source Credibility (Q_cred): Canonical domain reputation + error/boilerplate penalty
-4. Cross-Modal Consistency (Q_cmc): CLIP image-text and image-image consistency
+4. Cross-Modal Consistency (Q_cmc): SigLIP image-text and image-image consistency
 """
 
 from __future__ import annotations
@@ -54,6 +54,11 @@ def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-x_clamped))
 
 
+def cosine_to_unit_interval(value: float) -> float:
+    """Map cosine similarity from [-1, 1] to [0, 1]."""
+    return max(0.0, min(1.0, (value + 1.0) / 2.0))
+
+
 def score_relevance(item: dict) -> float:
     """Compute Relevance Q_rel in [0, 1] from hybrid retrieval signals."""
     rerank = _sigmoid(float(item.get("rerank_score", 0.0)))
@@ -64,11 +69,21 @@ def score_relevance(item: dict) -> float:
     return round(max(0.0, min(1.0, rel)), 6)
 
 
-def score_factual_sufficiency(claim_text: str, evidence_text: str) -> tuple[float, dict]:
-    """Compute Factual Sufficiency Q_suf in [0, 1] and auxiliary coverage stats."""
+def score_factual_sufficiency(
+    claim_text: str,
+    evidence_text: str,
+    components: list[dict] | None = None,
+) -> tuple[float, dict]:
+    """Compute Factual Sufficiency Q_suf in [0, 1] and component coverage (Eq. 5.5)."""
     text = (evidence_text or "").strip()
     if not text:
-        return 0.0, {"word_count": 0, "keyword_coverage": 0.0, "number_coverage": 0.0, "boilerplate_hits": 0}
+        return 0.0, {
+            "word_count": 0,
+            "keyword_coverage": 0.0,
+            "number_coverage": 0.0,
+            "component_coverage": 0.0,
+            "boilerplate_hits": 0,
+        }
 
     lower = text.lower()
     boilerplate_hits = sum(1 for p in BOILERPLATE_PHRASES if p in lower)
@@ -88,17 +103,42 @@ def score_factual_sufficiency(claim_text: str, evidence_text: str) -> tuple[floa
     kw_cov = (sum(1 for t in claim_tokens if t in ev_token_set) / len(claim_tokens)) if claim_tokens else 0.5
     num_cov = (sum(1 for n in claim_nums if n in lower) / len(claim_nums)) if claim_nums else 0.5
 
+    # Eq. (5.5) Weighted factual component coverage
+    if components:
+        w_sum = 0.0
+        cov_sum = 0.0
+        for comp in components:
+            toks = [t for t in comp.get("tokens", []) if len(t) > 1]
+            if not toks:
+                continue
+            w = float(comp.get("weight", 1.0))
+            hit_ratio = sum(1 for t in toks if t in ev_token_set) / len(toks)
+            covered = 1.0 if hit_ratio >= 0.5 else hit_ratio
+            w_sum += w
+            cov_sum += w * covered
+        comp_cov = (cov_sum / w_sum) if w_sum > 0 else kw_cov
+    else:
+        comp_cov = kw_cov
+
     # Concrete sentences check (>= 6 words)
     sentences = [s.strip() for s in re.split(r"[.!?\n]+", text) if len(s.split()) >= 6]
     sent_score = min(1.0, len(sentences) / 5.0)
 
-    raw_suf = 0.30 * length_score + 0.15 * diversity_score + 0.30 * kw_cov + 0.10 * num_cov + 0.15 * sent_score
+    raw_suf = (
+        0.25 * length_score
+        + 0.15 * diversity_score
+        + 0.20 * kw_cov
+        + 0.20 * comp_cov
+        + 0.08 * num_cov
+        + 0.12 * sent_score
+    )
     penalty = min(0.65, 0.22 * boilerplate_hits)
     suf = max(0.0, min(1.0, raw_suf * (1.0 - penalty)))
     return round(suf, 6), {
         "word_count": word_count,
         "keyword_coverage": round(kw_cov, 4),
         "number_coverage": round(num_cov, 4),
+        "component_coverage": round(comp_cov, 4),
         "boilerplate_hits": boilerplate_hits,
     }
 
@@ -137,22 +177,18 @@ def score_source_credibility(url: str | None, evidence_text: str | None) -> tupl
 
 def score_cross_modal_consistency(
     has_claim_image: bool,
-    claim_img_text_sim: float,
-    top1_clip_img_img: float,
-    clip_claim_img_ev_text_sim: float | None,
+    claim_img_text_sim: float | None,
+    top1_image_image_similarity: float | None,
+    siglip_claim_img_ev_text_sim: float | None,
     collection: str,
 ) -> float:
     """Compute Cross-Modal Consistency Q_cmc in [0, 1]."""
     if not has_claim_image:
         return 0.50
 
-    # Map CLIP cosine similarities (typically ~0.15 to 0.35 for text-img, ~0.60 to 0.98 for img-img) into [0, 1]
-    c_it = max(0.0, min(1.0, (claim_img_text_sim - 0.12) / 0.22))
-    ev_ii = max(0.0, min(1.0, (top1_clip_img_img - 0.45) / 0.45)) if top1_clip_img_img > 0 else 0.35
-    if clip_claim_img_ev_text_sim is not None:
-        ev_it = max(0.0, min(1.0, (clip_claim_img_ev_text_sim - 0.12) / 0.22))
-    else:
-        ev_it = 0.50
+    c_it = cosine_to_unit_interval(claim_img_text_sim) if claim_img_text_sim is not None else 0.50
+    ev_ii = cosine_to_unit_interval(top1_image_image_similarity) if top1_image_image_similarity is not None else 0.35
+    ev_it = cosine_to_unit_interval(siglip_claim_img_ev_text_sim) if siglip_claim_img_ev_text_sim is not None else 0.50
 
     coll_bonus = 0.08 if collection == "image_related_text" else 0.0
     cmc = 0.30 * c_it + 0.35 * ev_ii + 0.35 * ev_it + coll_bonus

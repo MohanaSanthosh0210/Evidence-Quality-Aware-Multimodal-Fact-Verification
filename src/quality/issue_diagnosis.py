@@ -18,6 +18,8 @@ from statistics import pstdev
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+from src.quality.scorers import cosine_to_unit_interval
+
 NLI_MODEL_NAME = "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
 
 OUT_OF_CONTEXT_CUES = (
@@ -35,8 +37,12 @@ class NLIScorer:
 
     def __init__(self, model_name: str = NLI_MODEL_NAME, device: str | None = None):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-        self.model = AutoModelForSequenceClassification.from_pretrained(model_name).to(self.device)
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=True)
+            self.model = AutoModelForSequenceClassification.from_pretrained(model_name, local_files_only=True).to(self.device)
+        except Exception:
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+            self.model = AutoModelForSequenceClassification.from_pretrained(model_name).to(self.device)
         self.model.eval()
         # Standard label order for cross-encoder/nli-deberta-v3-small: 0=contradiction, 1=entailment, 2=neutral
         id2label = {int(k): str(v).lower() for k, v in getattr(self.model.config, "id2label", {}).items()}
@@ -75,7 +81,7 @@ def _extract_years(text: str) -> list[int]:
     return [int(y) for y in YEAR_PATTERN.findall(text or "")]
 
 
-def _detect_out_of_context_cue(claim_date: str, evidence_items: list[dict], top1_clip_img_img: float) -> tuple[float, list[str]]:
+def _detect_out_of_context_cue(claim_date: str, evidence_items: list[dict], top1_image_image_similarity: float) -> tuple[float, list[str]]:
     """Compute Out-of-Context severity in [0, 1] from temporal discrepancy & OOC cues."""
     claim_years = _extract_years(claim_date)
     claim_year = claim_years[0] if claim_years else None
@@ -97,7 +103,14 @@ def _detect_out_of_context_cue(claim_date: str, evidence_items: list[dict], top1
 
     gap_score = min(1.0, max_year_gap / 6.0) if max_year_gap >= 2 else 0.0
     cue_score = min(1.0, cue_hits / 2.0)
-    vis_reuse_boost = 0.15 if (top1_clip_img_img >= 0.78 and (gap_score > 0 or cue_score > 0)) else 0.0
+    vis_reuse_boost = (
+        0.15
+        if (
+            cosine_to_unit_interval(top1_image_image_similarity) >= 0.78
+            and (gap_score > 0 or cue_score > 0)
+        )
+        else 0.0
+    )
 
     severity = min(1.0, 0.45 * gap_score + 0.45 * cue_score + vis_reuse_boost)
     if max_year_gap >= 2:
@@ -176,14 +189,22 @@ def diagnose_claim_issues(
     contradictory_sev = max(0.0, min(1.0, 0.65 * min(1.0, both_sides * 2.2) + 0.35 * min(1.0, pol_std * 1.5)))
 
     # 5. Out-of-Context
-    top1_img_img = float(visual_summary.get("top1_clip_img_img", 0.0))
+    top1_img_img = (
+        float(visual_summary.get("top1_image_image_similarity", 0.0))
+        if visual_summary.get("encoder") == "siglip"
+        else 0.0
+    )
     ooc_sev, _ = _detect_out_of_context_cue(str(claim_item.get("date") or ""), top5, top1_img_img)
 
     # 6. Cross-Modal Mismatch
     if not has_claim_img:
         cmm_sev = 0.0
     else:
-        c_it = float(visual_summary.get("claim_img_text_sim_max", 0.0))
+        c_it = (
+            float(visual_summary.get("claim_img_text_sim_max", 0.0))
+            if visual_summary.get("encoder") == "siglip"
+            else 0.0
+        )
         mean_cmc = sum(e["q_cross_modal"] for e in top5) / len(top5)
         it_deficit = max(0.0, (0.24 - c_it) / 0.14) if c_it > 0 else 0.5
         cmc_deficit = max(0.0, (0.50 - mean_cmc) / 0.35)
